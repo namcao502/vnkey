@@ -1,5 +1,4 @@
 //! Persisted settings (config.json) and the "start with Windows" entry.
-//! Shared by the tray app and the settings window, which run as separate processes.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,74 +10,22 @@ use crate::reg;
 const APP_DIR: &str = "VnKey";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "VnKey";
-/// File name of the tray app; the settings window registers this one for autostart.
+/// File name of the tray app, used for autostart and the restart after an update.
 pub const MAIN_EXE: &str = "vnkey-win.exe";
-pub const SETTINGS_EXE: &str = "vnkey-settings.exe";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Hotkey {
-    #[default]
-    CtrlShift,
-    AltZ,
-}
-
-impl Hotkey {
-    pub fn label(self) -> &'static str {
-        match self {
-            Hotkey::CtrlShift => "Ctrl+Shift",
-            Hotkey::AltZ => "Alt+Z",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// Vietnamese on at start; the last state is kept, like UniKey.
     pub vietnamese: bool,
     /// Tone on the second vowel of "oa", "oe", "uy" (hoà, thuỷ).
     pub new_tone_style: bool,
-    pub toggle_hotkey: Hotkey,
-    /// Lowercase exe names (e.g. "game.exe") where Vietnamese input is always off.
-    pub excluded_apps: Vec<String>,
-    /// Check GitHub for a new release every 7 days and install it silently.
-    pub auto_update: bool,
-    /// Unix seconds of the last completed update check; 0 = never.
-    pub last_update_check: u64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config {
-            vietnamese: true,
-            new_tone_style: false,
-            toggle_hotkey: Hotkey::default(),
-            excluded_apps: Vec::new(),
-            auto_update: true,
-            last_update_check: 0,
-        }
+        Config { vietnamese: true, new_tone_style: false }
     }
-}
-
-/// True when `exe_name` is in the excluded list; case-insensitive, as Windows file names are.
-pub fn is_excluded(excluded_apps: &[String], exe_name: &str) -> bool {
-    excluded_apps.iter().any(|app| app.eq_ignore_ascii_case(exe_name))
-}
-
-/// Turns user input into a stored exe name: "  Game.EXE " -> "game.exe".
-pub fn normalize_app_name(input: &str) -> Result<String, &'static str> {
-    let name = input.trim().to_lowercase();
-    if name.is_empty() {
-        return Err("Nhập tên file chạy của ứng dụng, ví dụ: game.exe");
-    }
-    if name.contains(['\\', '/', ':']) {
-        return Err("Chỉ nhập tên file (game.exe), không nhập đường dẫn.");
-    }
-    if !name.ends_with(".exe") || name.len() <= ".exe".len() {
-        return Err("Tên ứng dụng phải kết thúc bằng .exe");
-    }
-    Ok(name)
 }
 
 fn config_path() -> Option<PathBuf> {
@@ -118,7 +65,7 @@ fn save(config: &Config) -> io::Result<()> {
     std::fs::write(path, text)
 }
 
-/// Read-modify-write, so the tray app and the settings window never undo each other's changes.
+/// Read-modify-write, so a hand edit of config.json is not overwritten by stale values.
 pub fn update(change: impl FnOnce(&mut Config)) -> io::Result<Config> {
     let mut config = load();
     change(&mut config);
@@ -126,7 +73,7 @@ pub fn update(change: impl FnOnce(&mut Config)) -> io::Result<Config> {
     Ok(config)
 }
 
-/// The tray app's exe: the running exe itself, or its sibling when called from the settings window.
+/// The tray app's exe. Rebuilt from the folder: after a self-update current_exe() may name the *.old file.
 pub fn main_exe_path() -> io::Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name(MAIN_EXE))
 }
@@ -151,11 +98,15 @@ mod tests {
     #[test]
     fn missing_fields_use_defaults() {
         let config = parse(r#"{ "new_tone_style": true }"#).unwrap();
-        assert_eq!(config, Config { new_tone_style: true, ..Config::default() });
-        assert_eq!(config.toggle_hotkey, Hotkey::CtrlShift);
-        assert!(config.excluded_apps.is_empty());
-        assert!(config.auto_update);
-        assert_eq!(config.last_update_check, 0);
+        assert_eq!(config, Config { vietnamese: true, new_tone_style: true });
+    }
+
+    /// A 0.1.0 config.json still loads: fields that were dropped are ignored.
+    #[test]
+    fn fields_from_older_versions_are_ignored() {
+        let text = r#"{ "vietnamese": false, "toggle_hotkey": "alt_z", "excluded_apps": ["game.exe"],
+            "auto_update": true, "last_update_check": 0 }"#;
+        assert_eq!(parse(text).unwrap(), Config { vietnamese: false, new_tone_style: false });
     }
 
     #[test]
@@ -166,32 +117,8 @@ mod tests {
 
     #[test]
     fn round_trips_through_json() {
-        let config = Config {
-            vietnamese: false,
-            new_tone_style: true,
-            toggle_hotkey: Hotkey::AltZ,
-            excluded_apps: vec!["game.exe".to_string()],
-            auto_update: false,
-            last_update_check: 1_700_000_000,
-        };
+        let config = Config { vietnamese: false, new_tone_style: true };
         let text = serde_json::to_string(&config).unwrap();
-        assert!(text.contains("\"alt_z\""));
         assert_eq!(parse(&text).unwrap(), config);
-    }
-
-    #[test]
-    fn app_names_are_normalized_and_validated() {
-        assert_eq!(normalize_app_name("  Game.EXE "), Ok("game.exe".to_string()));
-        assert!(normalize_app_name("").is_err());
-        assert!(normalize_app_name(".exe").is_err());
-        assert!(normalize_app_name("game").is_err());
-        assert!(normalize_app_name(r"C:\Games\game.exe").is_err());
-    }
-
-    #[test]
-    fn exclusion_ignores_case() {
-        let apps = vec!["game.exe".to_string()];
-        assert!(is_excluded(&apps, "Game.exe"));
-        assert!(!is_excluded(&apps, "notepad.exe"));
     }
 }

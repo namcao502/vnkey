@@ -36,7 +36,7 @@ function Save-Shot($name, $x, $y, $w, $h) {
     $g.Dispose(); $bmp.Dispose()
 }
 # Opens the tray menu and picks item number $index (separators skipped: 1 Tieng Viet, 2 tone,
-# 3 autostart, 4 check updates, 5 settings, 6 exit) with key messages posted to the menu window itself, so no
+# 3 autostart, 4 check updates, 5 exit) with key messages posted to the menu window itself, so no
 # keystroke can reach another app. UIA cannot be used: it often sees the menu with no items.
 function Pick-MenuItem($hwnd, $index, $shot) {
     Send-Tray $hwnd $WM_RBUTTONUP
@@ -90,7 +90,7 @@ try {
     Pick-MenuItem $hwnd 2
     "new tone after second menu: $((Read-Config).new_tone_style)"
 
-    Pick-MenuItem $hwnd 6
+    Pick-MenuItem $hwnd 5
     Start-Sleep -Milliseconds 500
     $first.Refresh()
     "exited via menu: $($first.HasExited)"

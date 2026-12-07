@@ -12,7 +12,6 @@ pub const INJECTED_TAG: usize = 0x564E_4B59; // "VNKY"
 
 const VK_A: u16 = 0x41;
 const VK_Z: u16 = 0x5A;
-const VK_UNASSIGNED_MASK: VIRTUAL_KEY = 0xE8;
 
 pub fn is_down(vk: VIRTUAL_KEY) -> bool {
     // SAFETY: GetAsyncKeyState only reads global key state. A low-level hook must use it:
@@ -56,12 +55,6 @@ pub fn send_edit(backspaces: usize, text: &str) {
         inputs.push(key_event(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     }
     send(&inputs);
-}
-
-/// Taps an unassigned key so a swallowed Alt+key does not leave a "lone Alt" behind,
-/// which would move focus to the app's menu bar. Same trick as AutoHotkey's menu mask key.
-pub fn send_mask_key() {
-    send(&[key_event(VK_UNASSIGNED_MASK, 0, 0), key_event(VK_UNASSIGNED_MASK, 0, KEYEVENTF_KEYUP)]);
 }
 
 fn send(inputs: &[INPUT]) {

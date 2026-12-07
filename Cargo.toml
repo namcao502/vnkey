@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["core", "settings-ui", "win"]
+members = ["core", "win"]
 
 [workspace.package]
 # One version for the whole app: the updater compares it with the GitHub release tag.
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 
 [profile.release]

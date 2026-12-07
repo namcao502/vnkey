@@ -1,6 +1,5 @@
-//! Code shared by the tray app (vnkey-win) and the settings window (vnkey-settings).
+//! Settings, registry and self-update code of the tray app, kept in a library so it is unit tested.
 
-pub mod ipc;
 pub mod reg;
 pub mod settings;
 pub mod update;

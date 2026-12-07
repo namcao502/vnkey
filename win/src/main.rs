@@ -7,7 +7,6 @@
 mod hook;
 mod icon;
 mod keys;
-mod process;
 mod tray;
 mod updater;
 

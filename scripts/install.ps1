@@ -35,6 +35,8 @@
         New-Item -ItemType Directory -Force $installDir | Out-Null
         Expand-Archive "$temp\$zipName" -DestinationPath $installDir -Force
         Get-ChildItem $installDir -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+        # 0.1.0 shipped a separate settings window; it is gone since 0.1.1.
+        Remove-Item -Force (Join-Path $installDir 'vnkey-settings.exe') -ErrorAction SilentlyContinue
         $version = Get-Content (Join-Path $installDir 'VERSION.txt') -ErrorAction SilentlyContinue | Select-Object -First 1
 
         $shell = New-Object -ComObject WScript.Shell

@@ -15,13 +15,14 @@ pub const REPO: &str = "namcao502/vnkey";
 /// Release asset with the exe files; built and named by .github/workflows/release.yml.
 pub const ZIP_ASSET: &str = "VnKey-windows-x64.zip";
 pub const SUMS_ASSET: &str = "SHA256SUMS.txt";
-pub const CHECK_INTERVAL_SECS: u64 = 7 * 24 * 60 * 60;
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Keeps curl/tar from flashing a console window from the tray app.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const STAGING_DIR: &str = ".update-staging";
 const OLD_SUFFIX: &str = ".old";
+/// Files earlier versions installed that are no longer shipped (0.1.0 had a settings window).
+const OBSOLETE_FILES: [&str; 1] = ["vnkey-settings.exe"];
 
 pub type Version = (u32, u32, u32);
 
@@ -77,10 +78,6 @@ pub fn expected_sha256(sums: &str, file_name: &str) -> Option<String> {
 
 pub fn sha256_hex(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
-}
-
-pub fn is_check_due(last_check: u64, now: u64) -> bool {
-    now.saturating_sub(last_check) >= CHECK_INTERVAL_SECS
 }
 
 pub fn unix_now() -> u64 {
@@ -203,11 +200,13 @@ pub fn install(zip: &Path, install_dir: &Path) -> Result<(), String> {
     })
 }
 
-/// Deletes *.old files left by a previous update; ones still in use are retried next time.
+/// Deletes *.old files left by a previous update and files no longer shipped;
+/// ones still in use are retried at the next start.
 pub fn cleanup_old_files(install_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(install_dir) else { return };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().ends_with(OLD_SUFFIX) {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.ends_with(OLD_SUFFIX) || OBSOLETE_FILES.contains(&name.as_str()) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -301,17 +300,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(install_dir.join("readme.txt")).unwrap(), "added");
         assert!(!install_dir.join(STAGING_DIR).exists());
 
+        std::fs::write(install_dir.join("vnkey-settings.exe"), "obsolete").unwrap();
         cleanup_old_files(&install_dir);
         assert!(!install_dir.join("app.exe.old").exists());
+        assert!(!install_dir.join("vnkey-settings.exe").exists());
         assert!(install_dir.join("app.exe").exists());
         std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn check_is_due_after_seven_days() {
-        let now = 1_700_000_000;
-        assert!(is_check_due(0, now));
-        assert!(!is_check_due(now - CHECK_INTERVAL_SECS + 1, now));
-        assert!(is_check_due(now - CHECK_INTERVAL_SECS, now));
     }
 }

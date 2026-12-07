@@ -15,10 +15,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
     TrackPopupMenu, HICON, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_SEPARATOR, MF_STRING,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    WNDCLASSW, WS_OVERLAPPED,
 };
 
-use vnkey_win::ipc::{TRAY_WINDOW_CLASS, WM_CHECK_UPDATE, WM_CONFIG_CHANGED};
 use vnkey_win::reg::wide;
 use vnkey_win::settings::{self, Config};
 use vnkey_win::update::{self, Outcome};
@@ -27,6 +26,8 @@ use crate::hook;
 use crate::icon::{create_letter_icon, taskbar_is_light, tray_icon_size};
 use crate::updater::{self, WM_UPDATE_DONE};
 
+/// Class and title of the hidden window; the e2e scripts find the app by it.
+const TRAY_WINDOW_CLASS: &str = "VnKeyTrayWindow";
 /// Mouse events on the tray icon.
 const WM_TRAY: u32 = WM_APP + 1;
 /// Posted by the keyboard hook after the hotkey toggled Vietnamese input.
@@ -36,7 +37,6 @@ const ID_VIETNAMESE: usize = 1;
 const ID_NEW_TONE: usize = 2;
 const ID_AUTOSTART: usize = 3;
 const ID_EXIT: usize = 4;
-const ID_SETTINGS: usize = 5;
 const ID_CHECK_UPDATE: usize = 6;
 
 struct Tray {
@@ -110,7 +110,6 @@ pub fn create(config: Config) -> Option<HWND> {
     let tray = Tray { hwnd, icon: null_mut(), config, taskbar_created };
     TRAY.with(|cell| *cell.borrow_mut() = Some(tray));
     update_icon(NIM_ADD);
-    updater::start_timers(hwnd);
     Some(hwnd)
 }
 
@@ -120,11 +119,10 @@ fn update_icon(message: u32) {
     let Some(hwnd) = TRAY.with(|cell| cell.borrow().as_ref().map(|tray| tray.hwnd)) else {
         return;
     };
-    let hotkey = current_config().map(|config| config.toggle_hotkey.label()).unwrap_or_default();
     let enabled = hook::is_enabled();
     let icon = create_letter_icon(if enabled { 'V' } else { 'E' }, taskbar_is_light(), tray_icon_size());
     let language = if enabled { "Tiếng Việt" } else { "English" };
-    let tip = format!("VnKey - {language} ({hotkey})");
+    let tip = format!("VnKey - {language} (Ctrl+Shift)");
     // SAFETY: NOTIFYICONDATAW is plain data; the shell copies the icon during the call.
     unsafe {
         let mut data: NOTIFYICONDATAW = std::mem::zeroed();
@@ -179,46 +177,23 @@ fn persist(change: impl FnOnce(&mut Config)) -> Option<Config> {
     }
 }
 
-/// The settings window saved config.json: apply everything except the on/off state we own.
-fn reload_config() {
-    let config = settings::load();
-    hook::apply_config(&config);
-    TRAY.with(|cell| {
-        if let Some(tray) = cell.borrow_mut().as_mut() {
-            tray.config = config;
-        }
-    });
-    update_icon(NIM_MODIFY);
-}
-
 fn check_updates_now(hwnd: HWND) {
-    if !updater::start(hwnd, true) {
+    if !updater::start(hwnd) {
         show_info("VnKey đang kiểm tra cập nhật, vui lòng đợi.");
     }
 }
 
-/// The update worker finished: record the check, report manual checks, restart after an install.
+/// The update check the user asked for finished: report it, or restart into the new version.
 fn on_update_done(hwnd: HWND) {
-    let Some((manual, result)) = updater::take_result() else {
+    let Some(result) = updater::take_result() else {
         return;
     };
     match result {
         Ok(Outcome::UpToDate) => {
-            persist(|config| config.last_update_check = update::unix_now());
-            if manual {
-                show_info(&format!("Bạn đang dùng bản mới nhất (VnKey {}).", update::CURRENT_VERSION));
-            }
+            show_info(&format!("Bạn đang dùng bản mới nhất (VnKey {}).", update::CURRENT_VERSION));
         }
-        Ok(Outcome::Installed(tag)) => {
-            persist(|config| config.last_update_check = update::unix_now());
-            restart_after_update(hwnd, &tag);
-        }
-        Err(err) => {
-            eprintln!("Update check failed: {err}");
-            if manual {
-                show_error(&format!("Không kiểm tra được cập nhật: {err}"));
-            }
-        }
+        Ok(Outcome::Installed(tag)) => restart_after_update(hwnd, &tag),
+        Err(err) => show_error(&format!("Không kiểm tra được cập nhật: {err}")),
     }
 }
 
@@ -232,15 +207,6 @@ fn restart_after_update(hwnd: HWND, tag: &str) {
             DestroyWindow(hwnd);
         },
         Err(err) => show_error(&format!("Đã cài bản {tag} nhưng không khởi động lại được: {err}. Hãy mở lại VnKey.")),
-    }
-}
-
-fn open_settings() {
-    let launched = std::env::current_exe()
-        .map(|exe| exe.with_file_name(settings::SETTINGS_EXE))
-        .and_then(|path| std::process::Command::new(path).spawn());
-    if let Err(err) = launched {
-        show_error(&format!("Không mở được cửa sổ cài đặt ({}): {err}", settings::SETTINGS_EXE));
     }
 }
 
@@ -262,7 +228,7 @@ fn show_menu(hwnd: HWND) {
     };
     let checked = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
     // The tab right-aligns the hotkey in the menu, like built-in accelerator text.
-    let vietnamese_label = format!("Tiếng Việt{}{}", '\u{9}', config.toggle_hotkey.label());
+    let vietnamese_label = format!("Tiếng Việt{}Ctrl+Shift", '\u{9}');
     let items = [
         (checked(hook::is_enabled()), ID_VIETNAMESE, vietnamese_label.as_str()),
         (MF_SEPARATOR, 0, ""),
@@ -270,7 +236,6 @@ fn show_menu(hwnd: HWND) {
         (checked(settings::starts_with_windows()), ID_AUTOSTART, "Khởi động cùng Windows"),
         (MF_SEPARATOR, 0, ""),
         (MF_STRING, ID_CHECK_UPDATE, "Kiểm tra cập nhật"),
-        (MF_STRING, ID_SETTINGS, "Cài đặt..."),
         (MF_STRING, ID_EXIT, "Thoát"),
     ];
     // SAFETY: the menu is created, shown and destroyed here; strings outlive each AppendMenuW call.
@@ -296,7 +261,7 @@ fn run_command(hwnd: HWND, command: usize) {
         ID_VIETNAMESE => toggle_vietnamese(),
         ID_NEW_TONE => {
             if let Some(config) = persist(|config| config.new_tone_style = !config.new_tone_style) {
-                hook::apply_config(&config);
+                hook::set_tone_style(hook::tone_style(&config));
             }
         }
         ID_AUTOSTART => {
@@ -307,7 +272,6 @@ fn run_command(hwnd: HWND, command: usize) {
             }
         }
         ID_CHECK_UPDATE => check_updates_now(hwnd),
-        ID_SETTINGS => open_settings(),
         // SAFETY: destroying our own window; WM_DESTROY removes the icon and ends the loop.
         ID_EXIT => unsafe {
             DestroyWindow(hwnd);
@@ -331,22 +295,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             on_vietnamese_changed();
             0
         }
-        WM_CONFIG_CHANGED => {
-            reload_config();
-            0
-        }
-        WM_CHECK_UPDATE => {
-            check_updates_now(hwnd);
-            0
-        }
         WM_UPDATE_DONE => {
             on_update_done(hwnd);
-            0
-        }
-        WM_TIMER => {
-            if let Some(config) = current_config() {
-                updater::on_timer(hwnd, wparam, &config);
-            }
             0
         }
         WM_DESTROY => {

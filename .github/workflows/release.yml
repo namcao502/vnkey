@@ -37,7 +37,7 @@ jobs:
       - name: Package
         run: |
           New-Item -ItemType Directory stage, dist | Out-Null
-          Copy-Item target/release/vnkey-win.exe, target/release/vnkey-settings.exe, scripts/uninstall.ps1 stage
+          Copy-Item target/release/vnkey-win.exe, scripts/uninstall.ps1 stage
           Set-Content -NoNewline -Path stage/VERSION.txt -Value ('${{ github.ref_name }}'.TrimStart('v'))
           Compress-Archive -Path stage/* -DestinationPath dist/VnKey-windows-x64.zip
           Copy-Item scripts/install.ps1 dist
