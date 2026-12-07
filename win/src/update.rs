@@ -117,6 +117,15 @@ where
     }
 }
 
+/// Makes Explorer and the Start menu drop cached icons, so a shortcut made before the exe had an
+/// icon (0.1.0, 0.1.1) shows the new one. Runs in the background; a failure only leaves the old icon.
+pub fn refresh_shell_icons() {
+    let started = Command::new(system_tool("ie4uinit.exe")).arg("-show").creation_flags(CREATE_NO_WINDOW).spawn();
+    if let Err(error) = started {
+        eprintln!("ie4uinit -show failed: {error}");
+    }
+}
+
 fn download(url: &str) -> io::Result<Vec<u8>> {
     let args = ["-fsSL", "--retry", "2", "--max-time", "300", "-A", "VnKey-Updater", url];
     run("curl.exe", args)

@@ -94,6 +94,7 @@ fn main() {
         hook::set_notify_window(hwnd);
         if let Some(tag) = updated {
             tray::show_balloon("VnKey đã được cập nhật", &format!("Đang dùng phiên bản {tag}."));
+            update::refresh_shell_icons();
         }
 
         // Hooks and the tray window are both served by this thread's message loop.

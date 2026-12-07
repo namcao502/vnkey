@@ -7,14 +7,14 @@ use vnkey_core::{Action, Engine, ToneStyle};
 use vnkey_win::settings::Config;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_RCONTROL, VK_RSHIFT, VK_SHIFT,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_RCONTROL, VK_RETURN, VK_RSHIFT, VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, PostMessageW, HC_ACTION, KBDLLHOOKSTRUCT, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
 };
 
-use crate::keys::{char_for, is_down, send_edit, shortcut_modifier_down, INJECTED_TAG};
+use crate::keys::{char_for, is_down, send_edit, shortcut_modifier_down, types_separator, Replay, INJECTED_TAG};
 use crate::tray::WM_STATE_CHANGED;
 
 struct State {
@@ -74,8 +74,15 @@ fn is_ctrl_or_shift(vk: VIRTUAL_KEY) -> bool {
     matches!(vk, VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_SHIFT | VK_LSHIFT | VK_RSHIFT)
 }
 
+/// An edit to send instead of the key; `replay` re-sends the key itself after the edit.
+struct Edit {
+    backspaces: usize,
+    text: String,
+    replay: bool,
+}
+
 /// Returns the edit to send for a key-down, or `None` to let the key through untouched.
-fn on_key_down(state: &mut State, vk: VIRTUAL_KEY) -> Option<(usize, String)> {
+fn on_key_down(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
     if is_ctrl_or_shift(vk) {
         // The hook runs before the key state updates, so check the other modifier only.
         let ctrl = matches!(vk, VK_CONTROL | VK_LCONTROL | VK_RCONTROL) || is_down(VK_CONTROL);
@@ -103,12 +110,29 @@ fn on_key_down(state: &mut State, vk: VIRTUAL_KEY) -> Option<(usize, String)> {
         return None;
     }
     let Some(key) = char_for(vk) else {
-        state.engine.reset();
-        return None;
+        return end_word(state, vk);
     };
     match state.engine.process_key(key) {
         Action::PassThrough => None,
-        Action::Replace { backspaces, text } => Some((backspaces, text)),
+        Action::Replace { backspaces, text } => Some(Edit { backspaces, text, replay: false }),
+    }
+}
+
+/// A key that ends the word may first restore it ("ủe" -> "ue"); the key then follows the edit.
+fn end_word(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
+    let separator = types_separator(vk);
+    if !separator && vk != VK_RETURN && vk != VK_TAB {
+        state.engine.reset();
+        return None;
+    }
+    let action = state.engine.end_word();
+    // Enter and Tab may move the caret, so only a typed separator keeps the word for Backspace.
+    if !separator {
+        state.engine.reset();
+    }
+    match action {
+        Action::PassThrough => None,
+        Action::Replace { backspaces, text } => Some(Edit { backspaces, text, replay: true }),
     }
 }
 
@@ -140,8 +164,9 @@ pub unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: L
                 }
             })
             .flatten();
-            if let Some((backspaces, text)) = edit {
-                send_edit(backspaces, &text);
+            if let Some(edit) = edit {
+                let replay = edit.replay.then_some(Replay { vk, scan: info.scanCode as u16, flags: info.flags });
+                send_edit(edit.backspaces, &edit.text, replay);
                 return 1;
             }
         }

@@ -2,7 +2,7 @@
 # then prints what the TextBox actually received.
 # Usage: powershell -File scripts\e2e.ps1 -Exe target\debug\vnkey-win.exe [-Cases 'a |b '] [-NoLaunch]
 #   -NoLaunch  test the VnKey that is already running instead of starting $Exe
-# In a case, '#' presses Ctrl+Shift and '@' presses Alt+Z (the two toggle hotkeys).
+# In a case, '#' presses Ctrl+Shift (the toggle hotkey) and '<' presses Backspace.
 param(
     [string]$Exe,
     # Cases separated by '|': powershell -File cannot pass an array.
@@ -16,14 +16,6 @@ Add-Type -Name Win -Namespace E2e -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
 '@
 
-function Send-AltZ {
-    $keyUp = 2
-    [E2e.Win]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
-    [E2e.Win]::keybd_event(0x5A, 0, 0, [UIntPtr]::Zero)
-    [E2e.Win]::keybd_event(0x5A, 0, $keyUp, [UIntPtr]::Zero)
-    [E2e.Win]::keybd_event(0x12, 0, $keyUp, [UIntPtr]::Zero)
-}
-
 function Send-CtrlShift {
     $keyUp = 2
     [E2e.Win]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
@@ -36,6 +28,10 @@ function Send-CtrlShift {
 $caseList = if ($Cases) { $Cases -split '\|' } else { @(
     'tieengs vieetj ', 'nguwowif ', 'dduwowngf ', 'hoafn ', 'muaw ', 'class ', 'with a[0] ', 'ww w ',
     'Vieejt Nam ',
+    # Words that are not Vietnamese come back as typed.
+    'analysis ', 'awesome ', 'coffee ', 'before ', 'user ', 'thuowr ',
+    # Backspace over the space resumes the previous word.
+    'this <f ',
     # Off after one Ctrl+Shift, back on after the second.
     '#Vieejt ', '#Vieejt '
 ) }
@@ -82,8 +78,8 @@ $form.Add_Shown({
             # Escape SendKeys meta characters such as [ ] { }.
             if ($ch -eq '#') {
                 Send-CtrlShift
-            } elseif ($ch -eq '@') {
-                Send-AltZ
+            } elseif ($ch -eq '<') {
+                [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
             } else {
                 $key = if ('[]{}+^%~()'.Contains($ch)) { "{$ch}" } else { "$ch" }
                 [System.Windows.Forms.SendKeys]::SendWait($key)

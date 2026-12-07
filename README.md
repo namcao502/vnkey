@@ -26,6 +26,8 @@ Requires Windows 10 version 1803 or later (for the built-in `curl.exe` and `tar.
 Typing rules ("VnKey Telex", based on Simple Telex): `s f r x j` add tones, `z` removes the
 tone, `aa ee oo` give `â ê ô`, `dd` gives `đ`, and `w` gives `ă ơ ư` only after `a o u`.
 `w`, `[` and `]` otherwise type themselves, which keeps English and code readable.
+A word that cannot be Vietnamese is put back as typed (`analysis`, not `ânlysis`), and
+Backspace over the space after a word lets you keep adding marks to it (`thí ` + Backspace + `f` = `thì`).
 
 ## Updates
 

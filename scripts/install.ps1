@@ -43,8 +43,11 @@
         $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'VnKey.lnk'))
         $shortcut.TargetPath = $exe
         $shortcut.WorkingDirectory = $installDir
+        $shortcut.IconLocation = "$exe,0"
         $shortcut.Description = 'VnKey - Vietnamese input'
         $shortcut.Save()
+        # Drop cached icons: a shortcut from an older install may still show the generic exe icon.
+        Start-Process -WindowStyle Hidden "$env:SystemRoot\System32\ie4uinit.exe" -ArgumentList '-show' -ErrorAction SilentlyContinue
 
         Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name VnKey -Value "`"$exe`""
 
