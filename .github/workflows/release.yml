@@ -34,6 +34,13 @@ jobs:
       - name: Build
         run: cargo build --release --workspace
 
+      - name: Check embedded version info
+        run: |
+          $info = (Get-Item target/release/vnkey-win.exe).VersionInfo
+          if ($info.ProductName -ne 'VnKey' -or $info.ProductVersion -ne '${{ github.ref_name }}'.TrimStart('v')) {
+            throw "vnkey-win.exe has no VnKey version resource: '$($info.ProductName)' '$($info.ProductVersion)'"
+          }
+
       - name: Package
         run: |
           New-Item -ItemType Directory stage, dist | Out-Null

@@ -23,7 +23,7 @@ use vnkey_win::settings::{self, Config};
 use vnkey_win::update::{self, Outcome};
 
 use crate::hook;
-use crate::icon::{create_letter_icon, taskbar_is_light, tray_icon_size};
+use crate::icon::{create_tray_icon, taskbar_is_light, tray_icon_size};
 use crate::updater::{self, WM_UPDATE_DONE};
 
 /// Class and title of the hidden window; the e2e scripts find the app by it.
@@ -120,7 +120,7 @@ fn update_icon(message: u32) {
         return;
     };
     let enabled = hook::is_enabled();
-    let icon = create_letter_icon(if enabled { 'V' } else { 'E' }, taskbar_is_light(), tray_icon_size());
+    let icon = create_tray_icon(enabled, taskbar_is_light(), tray_icon_size());
     let language = if enabled { "Tiếng Việt" } else { "English" };
     let tip = format!("VnKey - {language} (Ctrl+Shift)");
     // SAFETY: NOTIFYICONDATAW is plain data; the shell copies the icon during the call.

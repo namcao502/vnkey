@@ -1,4 +1,4 @@
-//! Tray icon drawn at runtime: one monochrome letter in Segoe UI, like the "ENG" input indicator.
+//! Tray icon drawn at runtime: a monochrome rounded badge holding V or E, following the taskbar theme.
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -6,7 +6,7 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Graphics::Gdi::{
     CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, GdiFlush,
     SelectObject, SetBkMode, SetTextColor, TextOutW, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FW_NORMAL, HBITMAP,
+    BI_RGB, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FW_BOLD, HBITMAP,
     OUT_TT_PRECIS, TRANSPARENT,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
@@ -46,8 +46,16 @@ fn create_dib(width: i32, height: i32) -> (HBITMAP, *mut u8) {
     (bitmap, bits.cast::<u8>())
 }
 
-/// Renders `letter` and returns its anti-aliased coverage (0-255), centred on its ink in a size x size grid.
-pub fn render_coverage(letter: char, size: i32) -> Vec<u8> {
+/// Corner radius of the badge, and cap height of the letter in it, as fractions of the icon size.
+const CORNER_RADIUS: f32 = 0.22;
+const LETTER_HEIGHT: f32 = 0.58;
+/// Cap height of Segoe UI Bold as a fraction of the em size.
+const CAP_HEIGHT_PER_EM: f32 = 0.7;
+const SUPERSAMPLE: i32 = 4;
+
+/// Renders `letter` in Segoe UI Bold and returns its anti-aliased coverage (0-255), centred on its ink.
+pub fn render_letter(letter: char, size: i32) -> Vec<u8> {
+    let em = (size as f32 * LETTER_HEIGHT / CAP_HEIGHT_PER_EM).round() as i32;
     // Draw on a canvas twice the icon size so no stroke is clipped, then crop to the ink.
     let canvas = size * 2;
     let (bitmap, bits) = create_dib(canvas, canvas);
@@ -56,7 +64,7 @@ pub fn render_coverage(letter: char, size: i32) -> Vec<u8> {
     let pixels = unsafe {
         let dc = CreateCompatibleDC(null_mut());
         let font = CreateFontW(
-            -size, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32,
+            -em, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32,
             CLIP_DEFAULT_PRECIS as u32, ANTIALIASED_QUALITY as u32, DEFAULT_PITCH as u32, wide(FONT_FACE).as_ptr(),
         );
         let old_bitmap = SelectObject(dc, bitmap);
@@ -94,9 +102,45 @@ pub fn render_coverage(letter: char, size: i32) -> Vec<u8> {
     out
 }
 
-/// Builds the tray icon: white glyph for a dark taskbar, black for a light one.
-pub fn create_letter_icon(letter: char, light_taskbar: bool, size: i32) -> HICON {
-    let coverage = render_coverage(letter, size);
+/// Anti-aliased coverage of the rounded badge square, shrunk by `inset` pixels on every side.
+fn rounded_square(size: i32, inset: f32) -> Vec<u8> {
+    let (low, high) = (inset, size as f32 - inset);
+    let radius = (size as f32 * CORNER_RADIUS - inset).max(0.0);
+    let inside = |px: f32, py: f32| {
+        let dx = (low + radius - px).max(px - (high - radius)).max(0.0);
+        let dy = (low + radius - py).max(py - (high - radius)).max(0.0);
+        (low..=high).contains(&px) && (low..=high).contains(&py) && dx * dx + dy * dy <= radius * radius
+    };
+    let samples = SUPERSAMPLE * SUPERSAMPLE;
+    (0..size * size)
+        .map(|i| {
+            let (x, y) = (i % size, i / size);
+            let hits = (0..samples)
+                .filter(|s| {
+                    let offset = |n: i32| (n as f32 + 0.5) / SUPERSAMPLE as f32;
+                    inside(x as f32 + offset(s % SUPERSAMPLE), y as f32 + offset(s / SUPERSAMPLE))
+                })
+                .count() as i32;
+            (hits * 255 / samples) as u8
+        })
+        .collect()
+}
+
+/// Tray icon alpha: Vietnamese is a filled badge with the letter cut out, English an outlined badge.
+pub fn tray_coverage(letter: char, filled: bool, size: i32) -> Vec<u8> {
+    let letter = render_letter(letter, size);
+    let badge = rounded_square(size, 0.0);
+    if filled {
+        return badge.iter().zip(&letter).map(|(&b, &l)| (u32::from(b) * (255 - u32::from(l)) / 255) as u8).collect();
+    }
+    let stroke = (size as f32 / 16.0).max(1.0);
+    let hole = rounded_square(size, stroke);
+    badge.iter().zip(&hole).zip(&letter).map(|((&b, &h), &l)| b.saturating_sub(h).max(l)).collect()
+}
+
+/// Builds the tray icon: white for a dark taskbar, black for a light one.
+pub fn create_tray_icon(vietnamese: bool, light_taskbar: bool, size: i32) -> HICON {
+    let coverage = tray_coverage(if vietnamese { 'V' } else { 'E' }, vietnamese, size);
     let shade: u8 = if light_taskbar { 0 } else { 255 };
     let (color, bits) = create_dib(size, size);
     // SAFETY: `bits` has size*size BGRA pixels; the bitmaps are released after the icon copies them.
@@ -133,13 +177,30 @@ mod tests {
     fn letters_are_drawn_and_centred() {
         for size in [16, 20, 24, 32] {
             for letter in ['V', 'E'] {
-                let (left, right, top, bottom) = ink_bounds(&render_coverage(letter, size), size);
+                let (left, right, top, bottom) = ink_bounds(&render_letter(letter, size), size);
                 let margins = [left, size - 1 - right, top, size - 1 - bottom];
                 assert!((margins[0] - margins[1]).abs() <= 1, "{letter}@{size} not centred: {margins:?}");
                 assert!((margins[2] - margins[3]).abs() <= 1, "{letter}@{size} not centred: {margins:?}");
-                // The glyph should fill most of the icon, like other tray glyphs.
-                assert!(bottom - top + 1 >= size / 2, "{letter}@{size} too small: {margins:?}");
+                let height = (bottom - top + 1) as f32 / size as f32;
+                assert!((0.45..=0.7).contains(&height), "{letter}@{size} height {height}");
             }
+        }
+    }
+
+    #[test]
+    fn badges_fill_the_icon_and_differ_by_state() {
+        for size in [16, 24, 32] {
+            let at = |coverage: &[u8], x: i32, y: i32| coverage[(y * size + x) as usize];
+            let filled = tray_coverage('V', true, size);
+            let outlined = tray_coverage('E', false, size);
+            // Both reach the icon edges; the rounded corners stay clear.
+            for coverage in [&filled, &outlined] {
+                assert_eq!(at(coverage, size / 2, 0), 255, "top edge @{size}");
+                assert_eq!(at(coverage, 0, 0), 0, "corner @{size}");
+            }
+            // Inside the badge, away from the letter: solid for V, empty for E.
+            assert_eq!(at(&filled, 2, size / 2), 255, "V body @{size}");
+            assert_eq!(at(&outlined, 2, size / 2), 0, "E body @{size}");
         }
     }
 
@@ -153,8 +214,8 @@ mod tests {
                 let scale = 8;
                 let side = size * scale * 2;
                 let mut rows = vec![background; (side * size * scale * 3) as usize];
-                for (slot, letter) in ['V', 'E'].into_iter().enumerate() {
-                    let coverage = render_coverage(letter, size);
+                for (slot, vietnamese) in [true, false].into_iter().enumerate() {
+                    let coverage = tray_coverage(if vietnamese { 'V' } else { 'E' }, vietnamese, size);
                     for y in 0..size * scale {
                         for x in 0..size * scale {
                             let a = u32::from(coverage[((y / scale) * size + x / scale) as usize]);
