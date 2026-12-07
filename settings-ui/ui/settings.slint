@@ -1,0 +1,255 @@
+import { Switch, ComboBox, LineEdit, Button, StandardListView, Palette } from "std-widgets.slint";
+
+// Left navigation entry with the Windows 11 accent bar on the selected item.
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+
+    height: 36px;
+    border-radius: 4px;
+    background: root.selected ? Palette.alternate-background
+        : touch.has-hover ? Palette.alternate-background.transparentize(50%) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: root.selected ? Palette.accent-background : transparent;
+    }
+    Text {
+        x: 16px;
+        height: parent.height;
+        text: root.label;
+        vertical-alignment: center;
+        font-size: 14px;
+        color: Palette.foreground;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// One setting: title and description on the left, its control on the right.
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+
+    background: Palette.alternate-background;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Palette.border;
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: root.title; font-size: 14px; color: Palette.foreground; }
+            if root.description != "": Text {
+                text: root.description;
+                font-size: 12px;
+                color: Palette.foreground.transparentize(35%);
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Cài đặt VnKey";
+    preferred-width: 760px;
+    preferred-height: 500px;
+    min-width: 640px;
+    min-height: 440px;
+
+    in-out property <int> page: 0;
+    in-out property <bool> autostart;
+    in-out property <bool> auto-update;
+    in-out property <int> hotkey-index;
+    in-out property <int> tone-index;
+    in property <[StandardListViewItem]> excluded-apps;
+    in-out property <string> new-app;
+    in-out property <string> status-text;
+    in property <string> version;
+    property <[string]> pages: ["Chung", "Bộ gõ", "Ứng dụng loại trừ", "Giới thiệu"];
+
+    callback autostart-toggled(bool);
+    callback auto-update-toggled(bool);
+    callback check-update();
+    callback hotkey-selected(int);
+    callback tone-selected(int);
+    callback add-app(string);
+    callback remove-app(int);
+
+    HorizontalLayout {
+        VerticalLayout {
+            width: 220px;
+            padding: 12px;
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: "VnKey";
+                font-size: 18px;
+                font-weight: 600;
+                color: Palette.foreground;
+                height: 48px;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+            }
+            for name[index] in root.pages: NavItem {
+                label: name;
+                selected: root.page == index;
+                clicked => {
+                    root.page = index;
+                    root.status-text = "";
+                }
+            }
+        }
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: root.pages[root.page];
+                font-size: 26px;
+                font-weight: 600;
+                color: Palette.foreground;
+                height: 52px;
+            }
+
+            if root.page == 0: VerticalLayout {
+                spacing: 8px;
+                Card {
+                    title: "Khởi động cùng Windows";
+                    description: "Tự chạy VnKey khi bạn đăng nhập vào Windows.";
+                    Switch {
+                        accessible-label: "Khởi động cùng Windows";
+                        checked <=> root.autostart;
+                        toggled => { root.autostart-toggled(self.checked); }
+                    }
+                }
+                Card {
+                    title: "Phím tắt bật/tắt tiếng Việt";
+                    description: "Nhấn để chuyển giữa tiếng Việt và tiếng Anh.";
+                    ComboBox {
+                        width: 170px;
+                        accessible-label: "Phím tắt bật/tắt tiếng Việt";
+                        model: ["Ctrl + Shift", "Alt + Z"];
+                        current-index <=> root.hotkey-index;
+                        selected => { root.hotkey-selected(self.current-index); }
+                    }
+                }
+                Card {
+                    title: "Tự động cập nhật";
+                    description: "Kiểm tra bản mới trên GitHub mỗi 7 ngày và tự cài đặt.";
+                    Switch {
+                        accessible-label: "Tự động cập nhật";
+                        checked <=> root.auto-update;
+                        toggled => { root.auto-update-toggled(self.checked); }
+                    }
+                }
+                Card {
+                    title: "Phiên bản " + root.version;
+                    description: "Kiểm tra và cài bản mới ngay bây giờ.";
+                    Button {
+                        text: "Kiểm tra cập nhật";
+                        clicked => { root.check-update(); }
+                    }
+                }
+            }
+
+            if root.page == 1: VerticalLayout {
+                spacing: 8px;
+                Card {
+                    title: "Kiểu gõ";
+                    description: "w, [ và ] giữ nguyên khi w không đứng sau a, o, u.";
+                    Text { text: "VnKey Telex"; vertical-alignment: center; color: Palette.foreground; }
+                }
+                Card {
+                    title: "Vị trí đặt dấu";
+                    description: "Áp dụng cho các vần oa, oe, uy.";
+                    ComboBox {
+                        width: 200px;
+                        accessible-label: "Vị trí đặt dấu";
+                        model: ["Kiểu cũ: hòa, thủy", "Kiểu mới: hoà, thuỷ"];
+                        current-index <=> root.tone-index;
+                        selected => { root.tone-selected(self.current-index); }
+                    }
+                }
+                Card {
+                    title: "Gõ thử";
+                    description: "Thử ngay ở đây, ví dụ: tieengs vieetj";
+                    LineEdit { width: 260px; placeholder-text: "Gõ thử..."; accessible-label: "Gõ thử"; }
+                }
+            }
+
+            if root.page == 2: VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "VnKey tự tắt tiếng Việt khi một trong các ứng dụng này đang được dùng, ví dụ game.";
+                    wrap: word-wrap;
+                    color: Palette.foreground.transparentize(25%);
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        placeholder-text: "Tên file chạy, ví dụ: game.exe";
+                        accessible-label: "Tên ứng dụng cần loại trừ";
+                        text <=> root.new-app;
+                        accepted(text) => { root.add-app(text); }
+                    }
+                    Button {
+                        text: "Thêm";
+                        clicked => { root.add-app(root.new-app); }
+                    }
+                }
+                if root.excluded-apps.length == 0: Text {
+                    text: "Chưa có ứng dụng nào.";
+                    color: Palette.foreground.transparentize(45%);
+                }
+                app-list := StandardListView {
+                    min-height: 160px;
+                    accessible-label: "Danh sách ứng dụng loại trừ";
+                    model: root.excluded-apps;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: "Xóa ứng dụng đã chọn";
+                        enabled: app-list.current-item >= 0;
+                        clicked => {
+                            root.remove-app(app-list.current-item);
+                            app-list.current-item = -1;
+                        }
+                    }
+                }
+            }
+
+            if root.page == 3: VerticalLayout {
+                spacing: 6px;
+                Text { text: "VnKey " + root.version; font-size: 16px; color: Palette.foreground; }
+                Text { text: "Bộ gõ tiếng Việt cho Windows, viết bằng Rust."; color: Palette.foreground; }
+                Text {
+                    text: "Cấu hình lưu tại %APPDATA%\\VnKey\\config.json";
+                    color: Palette.foreground.transparentize(35%);
+                }
+            }
+
+            if root.status-text != "": Text {
+                text: root.status-text;
+                color: #c42b1c;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

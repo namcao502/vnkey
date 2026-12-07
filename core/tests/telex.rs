@@ -1,0 +1,143 @@
+use vnkey_core::{Action, Engine, ToneStyle};
+
+/// Types `keys` into a fresh engine and returns the text an editor would show.
+fn type_with(style: ToneStyle, keys: &str) -> String {
+    let mut engine = Engine::new(style);
+    let mut screen: Vec<char> = Vec::new();
+    for key in keys.chars() {
+        match engine.process_key(key) {
+            Action::PassThrough => screen.push(key),
+            Action::Replace { backspaces, text } => {
+                assert!(backspaces <= screen.len(), "too many backspaces for {keys:?}");
+                screen.truncate(screen.len() - backspaces);
+                screen.extend(text.chars());
+            }
+        }
+    }
+    screen.into_iter().collect()
+}
+
+fn telex(keys: &str) -> String {
+    type_with(ToneStyle::Old, keys)
+}
+
+#[test]
+fn tones_on_single_vowel() {
+    assert_eq!(telex("as af ar ax aj"), "á à ả ã ạ");
+    assert_eq!(telex("baj"), "bạ");
+}
+
+#[test]
+fn shape_keys() {
+    assert_eq!(telex("aa aw ee oo ow uw dd"), "â ă ê ô ơ ư đ");
+    assert_eq!(telex("DDAA"), "ĐÂ");
+}
+
+#[test]
+fn full_words() {
+    assert_eq!(telex("tieengs vieetj"), "tiếng việt");
+    assert_eq!(telex("nguwowif"), "người");
+    assert_eq!(telex("dduwowngf"), "đường");
+    assert_eq!(telex("Vieejt Nam"), "Việt Nam");
+}
+
+#[test]
+fn modifiers_can_be_typed_at_end_of_word() {
+    assert_eq!(telex("vietej"), "việt");
+    assert_eq!(telex("nguoiwf"), "người");
+    assert_eq!(telex("duongwd"), "đương");
+    assert_eq!(telex("toans"), "toán");
+}
+
+#[test]
+fn tone_moves_when_word_grows() {
+    assert_eq!(telex("hoaf"), "hòa");
+    assert_eq!(telex("hoafn"), "hoàn");
+}
+
+#[test]
+fn tone_style_new_puts_mark_on_second_vowel() {
+    assert_eq!(type_with(ToneStyle::New, "hoaf"), "hoà");
+    assert_eq!(type_with(ToneStyle::New, "thuyr"), "thuỷ");
+}
+
+#[test]
+fn qu_and_gi_initials() {
+    assert_eq!(telex("quas"), "quá");
+    assert_eq!(telex("giaf"), "già");
+    assert_eq!(telex("gif"), "gì");
+    assert_eq!(telex("quaawn"), "quăn");
+}
+
+#[test]
+fn w_picks_valid_target() {
+    assert_eq!(telex("muaw"), "mưa");
+    assert_eq!(telex("hoawngf"), "hoằng");
+    assert_eq!(telex("huuw"), "hưu");
+}
+
+#[test]
+fn double_key_undoes() {
+    assert_eq!(telex("ass"), "as");
+    assert_eq!(telex("aaa"), "aa");
+    assert_eq!(telex("ddd"), "dd");
+    assert_eq!(telex("aww"), "aw");
+}
+
+#[test]
+fn z_removes_tone_and_tone_can_change() {
+    assert_eq!(telex("asz"), "a");
+    assert_eq!(telex("asf"), "à");
+}
+
+#[test]
+fn stop_finals_reject_some_tones() {
+    assert_eq!(telex("matj"), "mạt");
+    assert_eq!(telex("matf"), "matf");
+}
+
+#[test]
+fn english_words_are_left_alone() {
+    assert_eq!(telex("class"), "class");
+    assert_eq!(telex("string"), "string");
+    assert_eq!(telex("english"), "english");
+}
+
+#[test]
+fn w_and_brackets_type_themselves_outside_a_vowel() {
+    assert_eq!(telex("w"), "w");
+    assert_eq!(telex("ww w"), "ww w");
+    assert_eq!(telex("with"), "with");
+    assert_eq!(telex("a[0] [x]"), "a[0] [x]");
+    assert_eq!(telex("tw"), "tw");
+}
+
+#[test]
+fn non_letters_end_the_word() {
+    assert_eq!(telex("as.as"), "á.á");
+    assert_eq!(telex("a1s"), "a1s");
+}
+
+#[test]
+fn backspace_edits_the_current_word() {
+    let mut engine = Engine::new(ToneStyle::Old);
+    for key in "tan".chars() {
+        engine.process_key(key);
+    }
+    engine.backspace();
+    // Word is now "ta"; a tone key should still compose on it.
+    assert_eq!(
+        engine.process_key('s'),
+        Action::Replace { backspaces: 1, text: "á".to_string() }
+    );
+}
+
+#[test]
+fn tone_style_can_change_while_running() {
+    let mut engine = Engine::new(ToneStyle::Old);
+    engine.set_tone_style(ToneStyle::New);
+    for key in "hoa".chars() {
+        engine.process_key(key);
+    }
+    assert_eq!(engine.process_key('f'), Action::Replace { backspaces: 1, text: "à".to_string() });
+}
