@@ -4,7 +4,7 @@ members = ["core", "win"]
 
 [workspace.package]
 # One version for the whole app: the updater compares it with the GitHub release tag.
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 
 [profile.release]

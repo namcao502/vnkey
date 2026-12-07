@@ -1,4 +1,4 @@
-//! Tray icon drawn at runtime: one bold monochrome letter, V or E, following the taskbar theme.
+//! Tray icon drawn at runtime: one monochrome letter in Segoe UI, like the "ENG" input indicator.
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -6,7 +6,7 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Graphics::Gdi::{
     CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, GdiFlush,
     SelectObject, SetBkMode, SetTextColor, TextOutW, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FW_BOLD, HBITMAP,
+    BI_RGB, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FW_NORMAL, HBITMAP,
     OUT_TT_PRECIS, TRANSPARENT,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
@@ -46,15 +46,10 @@ fn create_dib(width: i32, height: i32) -> (HBITMAP, *mut u8) {
     (bitmap, bits.cast::<u8>())
 }
 
-/// Cap height of the letter as a fraction of the icon size: large and bold, so it reads as well
-/// as the system's own tray glyphs.
-const LETTER_HEIGHT: f32 = 0.8;
-/// Cap height of Segoe UI Bold as a fraction of the em size.
-const CAP_HEIGHT_PER_EM: f32 = 0.7;
 
-/// Renders `letter` in Segoe UI Bold and returns its anti-aliased coverage (0-255), centred on its ink.
+/// Renders `letter` in Segoe UI at the icon size and returns its anti-aliased coverage (0-255),
+/// centred on its ink. Regular weight matches the system's own tray glyphs.
 pub fn render_letter(letter: char, size: i32) -> Vec<u8> {
-    let em = (size as f32 * LETTER_HEIGHT / CAP_HEIGHT_PER_EM).round() as i32;
     // Draw on a canvas twice the icon size so no stroke is clipped, then crop to the ink.
     let canvas = size * 2;
     let (bitmap, bits) = create_dib(canvas, canvas);
@@ -63,7 +58,7 @@ pub fn render_letter(letter: char, size: i32) -> Vec<u8> {
     let pixels = unsafe {
         let dc = CreateCompatibleDC(null_mut());
         let font = CreateFontW(
-            -em, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32,
+            -size, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32,
             CLIP_DEFAULT_PRECIS as u32, ANTIALIASED_QUALITY as u32, DEFAULT_PITCH as u32, wide(FONT_FACE).as_ptr(),
         );
         let old_bitmap = SelectObject(dc, bitmap);
@@ -145,7 +140,7 @@ mod tests {
                 assert!((margins[0] - margins[1]).abs() <= 1, "{letter}@{size} not centred: {margins:?}");
                 assert!((margins[2] - margins[3]).abs() <= 1, "{letter}@{size} not centred: {margins:?}");
                 let height = (bottom - top + 1) as f32 / size as f32;
-                assert!((0.7..=0.9).contains(&height), "{letter}@{size} height {height}");
+                assert!((0.5..=0.8).contains(&height), "{letter}@{size} height {height}");
             }
         }
     }
