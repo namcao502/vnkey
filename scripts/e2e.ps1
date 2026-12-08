@@ -3,7 +3,7 @@
 # Usage: powershell -File scripts\e2e.ps1 -Exe target\debug\vnkey-win.exe [-Cases 'a |b '] [-NoLaunch]
 #   -NoLaunch  test the VnKey that is already running instead of starting $Exe
 #   -Autocomplete  the TextBox appends a selected suggestion, like a browser address bar
-# In a case, '#' presses Ctrl+Shift (the toggle hotkey) and '<' presses Backspace.
+# In a case, '#' presses Ctrl+Shift (the toggle hotkey), '<' Backspace and '!' Esc.
 param(
     [string]$Exe,
     # Cases separated by '|': powershell -File cannot pass an array.
@@ -32,6 +32,11 @@ $caseList = if ($Cases) { $Cases -split '\|' } else { @(
     'Vieejt Nam ',
     # Words that are not Vietnamese come back as typed.
     'analysis ', 'awesome ', 'cofffee ', 'mapss ', 'before ', 'user ', 'thuowr ',
+    'text ', 'things ', 'necessary ',
+    # UniKey-style shortcuts: one w for "uo", "oeo".
+    'nguwoif ', 'ngoeof ',
+    # Esc puts back the keys of a word that is also Vietnamese.
+    'mix! ',
     # Backspace over the space resumes the previous word.
     'this <f ',
     # Off after one Ctrl+Shift, back on after the second.
@@ -87,6 +92,8 @@ $form.Add_Shown({
                 Send-CtrlShift
             } elseif ($ch -eq '<') {
                 [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
+            } elseif ($ch -eq '!') {
+                [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
             } else {
                 $key = if ('[]{}+^%~()'.Contains($ch)) { "{$ch}" } else { "$ch" }
                 [System.Windows.Forms.SendKeys]::SendWait($key)

@@ -91,7 +91,8 @@ impl Engine {
         }
         let before = self.render();
         self.open_uo_to_u_horn_o();
-        self.restore_unless(is_complete);
+        let complete = is_complete(&self.letters, self.tone);
+        self.restore_unless(complete);
         let action = replace(&before, &self.render());
         self.previous = Some(PreviousWord {
             letters: std::mem::take(&mut self.letters),
@@ -131,7 +132,8 @@ impl Engine {
         self.keys.push(key);
         self.apply_key(key);
         self.refresh_tone_index();
-        self.restore_unless(|letters| parse(letters).is_some());
+        let valid = parse(&self.letters).is_some();
+        self.restore_unless(valid);
         diff(&before, &self.render(), key)
     }
 
@@ -184,11 +186,28 @@ impl Engine {
 
     /// Like UniKey's "restore keys for invalid words": once the word cannot be Vietnamese, the
     /// typed keys replace the composed text ("ânl" -> "anal"). Vowel-less shorthand ("đc") is kept.
-    fn restore_unless(&mut self, is_vietnamese: fn(&[Letter]) -> bool) {
+    /// As in UniKey, only a word that still carries a mark is restored, and with every key typed:
+    /// "necessary" comes back whole, while "mapss" (mark undone, "maps") stays as it is.
+    fn restore_unless(&mut self, is_vietnamese: bool) {
         let has_vowel = self.letters.iter().any(|l| is_vowel(base_of(l.ch)));
-        if !self.restorable || !has_vowel || is_vietnamese(&self.letters) {
-            return;
+        let has_mark = self.tone != Tone::None || self.letters.iter().any(|l| base_of(l.ch) != l.ch);
+        if self.restorable && has_vowel && has_mark && !is_vietnamese {
+            self.put_keys_back();
         }
+    }
+
+    /// Esc: puts the typed keys back when they differ from the composed word ("mĩ" -> "mix"),
+    /// for English words that happen to be Vietnamese syllables. `PassThrough` lets Esc through.
+    pub fn restore_keys(&mut self) -> Action {
+        let before = self.render();
+        if !self.restorable || before == self.keys {
+            return Action::PassThrough;
+        }
+        self.put_keys_back();
+        replace(&before, &self.render())
+    }
+
+    fn put_keys_back(&mut self) {
         self.letters = self.keys.iter().map(|&k| Letter::plain(k)).collect();
         self.tone = Tone::None;
         self.tone_index = None;

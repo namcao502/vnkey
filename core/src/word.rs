@@ -1,6 +1,6 @@
 //! Syllable parsing and tone placement for the word being composed.
 
-use crate::chars::{base_of, has_shape_mark, is_vowel};
+use crate::chars::{base_of, has_shape_mark, is_vowel, Tone};
 use crate::ToneStyle;
 
 /// One letter of the composed word, stored lowercase with its shape mark (e.g. 'â', 'đ').
@@ -27,31 +27,80 @@ const FINALS: [&str; 9] = ["", "c", "ch", "m", "n", "ng", "nh", "p", "t"];
 /// Finals after which only the acute and dot tones are allowed.
 const STOP_FINALS: [&str; 4] = ["c", "ch", "p", "t"];
 
-/// Whether a vowel cluster takes a final consonant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Final {
-    Optional,
-    Required,
-    Forbidden,
+/// A Vietnamese vowel cluster (with its shape marks), whether it can end the syllable, and the
+/// finals it takes. Mirrors UniKey's VCPairList, so "êng", "ơng", "oem" are rejected like there.
+struct Cluster {
+    vowels: &'static str,
+    open: bool,
+    finals: &'static [&'static str],
 }
 
-/// Every Vietnamese vowel cluster, with its shape marks.
-const CLUSTERS: [(&str, Final); 55] = [
-    ("a", Final::Optional), ("ă", Final::Optional), ("â", Final::Optional), ("e", Final::Optional),
-    ("ê", Final::Optional), ("i", Final::Optional), ("o", Final::Optional), ("ô", Final::Optional),
-    ("ơ", Final::Optional), ("u", Final::Optional), ("ư", Final::Optional), ("y", Final::Optional),
-    ("oa", Final::Optional), ("oe", Final::Optional), ("uê", Final::Optional), ("uy", Final::Optional),
-    ("iê", Final::Required), ("oă", Final::Required), ("oo", Final::Required), ("uâ", Final::Required),
-    ("uô", Final::Required), ("ươ", Final::Required), ("yê", Final::Required), ("uyê", Final::Required),
-    ("ai", Final::Forbidden), ("ao", Final::Forbidden), ("au", Final::Forbidden), ("ay", Final::Forbidden),
-    ("âu", Final::Forbidden), ("ây", Final::Forbidden), ("eo", Final::Forbidden), ("êu", Final::Forbidden),
-    ("ia", Final::Forbidden), ("iu", Final::Forbidden), ("oi", Final::Forbidden), ("ôi", Final::Forbidden),
-    ("ơi", Final::Forbidden), ("ua", Final::Forbidden), ("ui", Final::Forbidden), ("ưa", Final::Forbidden),
-    ("ưi", Final::Forbidden), ("ưu", Final::Forbidden), ("uơ", Final::Forbidden), ("iêu", Final::Forbidden),
-    ("oai", Final::Forbidden), ("oay", Final::Forbidden), ("oeo", Final::Forbidden), ("uây", Final::Forbidden),
-    ("uôi", Final::Forbidden), ("ươi", Final::Forbidden), ("oao", Final::Forbidden), ("uya", Final::Forbidden),
-    ("uyu", Final::Forbidden), ("ươu", Final::Forbidden), ("yêu", Final::Forbidden),
+const fn cluster(vowels: &'static str, open: bool, finals: &'static [&'static str]) -> Cluster {
+    Cluster { vowels, open, finals }
+}
+
+const ALL_FINALS: &[&str] = &["c", "ch", "m", "n", "ng", "nh", "p", "t"];
+const NO_FINALS: &[&str] = &[];
+
+const CLUSTERS: [Cluster; 54] = [
+    cluster("a", true, ALL_FINALS),
+    cluster("ă", true, &["c", "m", "n", "ng", "p", "t"]),
+    cluster("â", true, &["c", "m", "n", "ng", "p", "t"]),
+    cluster("e", true, ALL_FINALS),
+    cluster("ê", true, &["c", "ch", "m", "n", "nh", "p", "t"]),
+    cluster("i", true, &["c", "ch", "m", "n", "nh", "p", "t"]),
+    cluster("o", true, &["c", "m", "n", "ng", "p", "t"]),
+    cluster("ô", true, &["c", "m", "n", "ng", "p", "t"]),
+    cluster("ơ", true, &["m", "n", "p", "t"]),
+    cluster("u", true, &["c", "m", "n", "ng", "p", "t"]),
+    cluster("ư", true, &["c", "m", "n", "ng", "t"]),
+    cluster("y", true, &["t"]),
+    cluster("oa", true, ALL_FINALS),
+    cluster("oe", true, &["n", "t"]),
+    cluster("uê", true, &["c", "ch", "n", "nh"]),
+    cluster("uy", true, &["c", "ch", "n", "nh", "p", "t"]),
+    cluster("iê", false, &["c", "m", "n", "ng", "p", "t"]),
+    cluster("oă", false, &["c", "m", "n", "ng", "t"]),
+    cluster("oo", false, &["c", "ng"]),
+    cluster("uâ", false, &["n", "ng", "t"]),
+    cluster("uô", false, &["c", "m", "n", "ng", "t"]),
+    cluster("ươ", false, &["c", "m", "n", "ng", "p", "t"]),
+    cluster("yê", false, &["m", "n", "ng", "p", "t"]),
+    cluster("uyê", false, &["n", "t"]),
+    cluster("ai", true, NO_FINALS),
+    cluster("ao", true, NO_FINALS),
+    cluster("au", true, NO_FINALS),
+    cluster("ay", true, NO_FINALS),
+    cluster("âu", true, NO_FINALS),
+    cluster("ây", true, NO_FINALS),
+    cluster("eo", true, NO_FINALS),
+    cluster("êu", true, NO_FINALS),
+    cluster("ia", true, NO_FINALS),
+    cluster("iu", true, NO_FINALS),
+    cluster("oi", true, NO_FINALS),
+    cluster("ôi", true, NO_FINALS),
+    cluster("ơi", true, NO_FINALS),
+    cluster("ua", true, NO_FINALS),
+    cluster("ui", true, NO_FINALS),
+    cluster("ưa", true, NO_FINALS),
+    cluster("ưi", true, NO_FINALS),
+    cluster("ưu", true, NO_FINALS),
+    cluster("uơ", true, NO_FINALS),
+    cluster("iêu", true, NO_FINALS),
+    cluster("oai", true, NO_FINALS),
+    cluster("oay", true, NO_FINALS),
+    cluster("oeo", true, NO_FINALS),
+    cluster("uây", true, NO_FINALS),
+    cluster("uôi", true, NO_FINALS),
+    cluster("ươi", true, NO_FINALS),
+    cluster("ươu", true, NO_FINALS),
+    cluster("uya", true, NO_FINALS),
+    cluster("uyu", true, NO_FINALS),
+    cluster("yêu", true, NO_FINALS),
 ];
+
+/// The only clusters k goes with (UniKey's kVseq): "kê", "kia", "kiêu", never "ka", "ko", "ku".
+const K_CLUSTERS: [&str; 9] = ["e", "ê", "i", "y", "eo", "êu", "ia", "iê", "iêu"];
 
 /// True if the typed vowels can still become `cluster`: each one equals the cluster's vowel or is
 /// that vowel without its shape mark (the mark may be typed later, e.g. "uo" + w = "ươ").
@@ -60,29 +109,41 @@ fn can_become(typed: &[char], cluster: &str) -> bool {
     typed.len() <= cluster.len() && typed.iter().zip(&cluster).all(|(t, c)| t == c || *t == base_of(*c))
 }
 
-/// While typing: the vowels can still grow or gain marks into a Vietnamese cluster that fits the final.
-fn cluster_is_possible(typed: &[char], has_final: bool) -> bool {
-    typed.is_empty()
-        || CLUSTERS.iter().any(|(cluster, rule)| {
-            let fits = if has_final {
-                cluster.chars().count() == typed.len() && *rule != Final::Forbidden
-            } else {
-                true
-            };
-            fits && can_become(typed, cluster)
-        })
+/// UniKey's exceptions to the vowel/final table: "quyn", "quynh", "giêng", "giếng".
+fn initial_allows_final(initial: &str, typed: &[char], final_part: &str) -> bool {
+    let base: String = typed.iter().map(|c| base_of(*c)).collect();
+    (initial == "qu" && base == "y" && matches!(final_part, "n" | "nh"))
+        || (initial == "gi" && base == "e" && matches!(final_part, "n" | "ng"))
 }
 
-/// At the end of a word: the vowels are exactly a Vietnamese cluster that fits the final.
-fn cluster_is_complete(typed: &[char], has_final: bool) -> bool {
+/// While typing: the vowels can still grow or gain marks into a cluster that takes the final so far
+/// (a final can still grow too: "n" -> "ng", "c" -> "ch").
+fn cluster_is_possible(initial: &str, typed: &[char], final_part: &str) -> bool {
+    if typed.is_empty() {
+        return true;
+    }
+    if initial == "k" && !K_CLUSTERS.iter().any(|c| can_become(typed, c)) {
+        return false;
+    }
+    if !final_part.is_empty() && initial_allows_final(initial, typed, final_part) {
+        return true;
+    }
+    CLUSTERS.iter().any(|c| {
+        let fits = final_part.is_empty()
+            || (c.vowels.chars().count() == typed.len() && c.finals.iter().any(|f| f.starts_with(final_part)));
+        fits && can_become(typed, c.vowels)
+    })
+}
+
+/// At the end of a word: the vowels are exactly a cluster, and it takes this final (or none).
+fn cluster_is_complete(initial: &str, typed: &[char], final_part: &str) -> bool {
+    if !final_part.is_empty() && initial_allows_final(initial, typed, final_part) {
+        return true;
+    }
     let typed: String = typed.iter().collect();
-    CLUSTERS.iter().any(|(cluster, rule)| {
-        let fits = match rule {
-            Final::Optional => true,
-            Final::Required => has_final,
-            Final::Forbidden => !has_final,
-        };
-        fits && *cluster == typed
+    CLUSTERS.iter().any(|c| {
+        let fits = if final_part.is_empty() { c.open } else { c.finals.contains(&final_part) };
+        fits && c.vowels == typed
     })
 }
 
@@ -111,19 +172,41 @@ pub fn parse(letters: &[Letter]) -> Option<Syllable> {
 
     let end = start + chars[start..].iter().take_while(|c| is_vowel(**c)).count();
     let final_part: String = chars[end..].iter().collect();
-    let valid = cluster_is_possible(&chars[start..end], end < chars.len())
+    let vowels = &chars[start..end];
+    // Like UniKey: q only as "qu", "gi" never before i, "qu" never before u or ư, and no
+    // "git", "gich", "gip" (g + i + c/ch/p/t), while "gìn" is fine.
+    let g_i_stop = initial == "g"
+        && vowels == ['i']
+        && !final_part.is_empty()
+        && STOP_FINALS.iter().any(|f| f.starts_with(final_part.as_str()));
+    let bad_initial = (initial == "q" && !vowels.is_empty())
+        || (initial == "gi" && vowels.first() == Some(&'i'))
+        || (initial == "qu" && matches!(vowels.first(), Some('u' | 'ư')))
+        || g_i_stop;
+    let valid = !bad_initial
+        && cluster_is_possible(&initial, vowels, &final_part)
         && INITIALS.contains(&initial.as_str())
         && FINALS.contains(&final_part.as_str());
     valid.then_some(Syllable { vowel_start: start, vowel_end: end })
 }
 
 /// True when the finished word is a whole Vietnamese syllable, not just the start of one.
-pub fn is_complete(letters: &[Letter]) -> bool {
+/// The tone is checked only here, as in UniKey: "art" + s may still become "át".
+pub fn is_complete(letters: &[Letter], tone: Tone) -> bool {
     let Some(syllable) = parse(letters) else {
         return false;
     };
     let vowels: Vec<char> = letters[syllable.vowel_start..syllable.vowel_end].iter().map(|l| l.ch).collect();
-    vowels.is_empty() || cluster_is_complete(&vowels, syllable.vowel_end < letters.len())
+    if vowels.is_empty() {
+        return true;
+    }
+    let initial: String = letters[..syllable.vowel_start].iter().map(|l| l.ch).collect();
+    let final_part: String = letters[syllable.vowel_end..].iter().map(|l| l.ch).collect();
+    tone_fits_final(letters, syllable, tone) && cluster_is_complete(&initial, &vowels, &final_part)
+}
+
+fn tone_fits_final(letters: &[Letter], syllable: Syllable, tone: Tone) -> bool {
+    !has_stop_final(letters, syllable) || matches!(tone, Tone::None | Tone::Acute | Tone::Dot)
 }
 
 /// True when the syllable ends in c, ch, p or t.

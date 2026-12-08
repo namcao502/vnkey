@@ -44,19 +44,22 @@ impl Engine {
         };
         if !handled {
             self.letters.push(Letter::plain(key));
+            self.horn_o_after_u_horn();
+        }
+    }
+
+    /// "ưo" followed by another letter is "ươ", as in UniKey: "nguwoif" = "người" with one w.
+    fn horn_o_after_u_horn(&mut self) {
+        let n = self.letters.len();
+        if n >= 3 && self.letters[n - 3].ch == 'ư' && self.letters[n - 2].ch == 'o' {
+            self.letters[n - 2].ch = 'ơ';
         }
     }
 
     /// Reverts a mark and types the key itself; the rest of the word stays literal.
-    /// The doubled key stands for one letter ("mapss" = "maps"), so the key that set the mark is
-    /// dropped from the typed keys too: a later restore must not bring it back.
     fn undo_with(&mut self, key: char) -> bool {
         self.letters.push(Letter::plain(key));
         self.literal = true;
-        let typed_before = self.keys.len().saturating_sub(1);
-        if let Some(i) = self.keys[..typed_before].iter().rposition(|k| k.eq_ignore_ascii_case(&key)) {
-            self.keys.remove(i);
-        }
         true
     }
 
@@ -100,7 +103,8 @@ impl Engine {
         true
     }
 
-    /// aa -> â, ee -> ê, oo -> ô on the matching vowel of the cluster.
+    /// aa -> â, ee -> ê, oo -> ô on the matching vowel of the cluster, unless that leaves no
+    /// Vietnamese word: "oe" + o is "oeo" (ngoèo), not "ôe".
     fn apply_circumflex(&mut self, syllable: Syllable, key: char) -> bool {
         let base = key.to_ascii_lowercase();
         let cluster = syllable.vowel_start..syllable.vowel_end;
@@ -116,7 +120,12 @@ impl Engine {
             self.letters[i].ch = base;
             return self.undo_with(key);
         }
+        let previous = self.letters[i].ch;
         self.letters[i].ch = circumflex;
+        if parse(&self.letters).is_none() {
+            self.letters[i].ch = previous;
+            return false;
+        }
         true
     }
 

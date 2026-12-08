@@ -30,6 +30,8 @@ Doubling a mark key types it as a letter (`mapss` = `maps`; type it three times 
 letter: `cofffee` = `coffee`). A word that cannot be Vietnamese is put back as typed
 (`analysis`, not `ânlysis`), and
 Backspace over the space after a word lets you keep adding marks to it (`thí ` + Backspace + `f` = `thì`).
+Press Esc right after a word to get back the keys you typed (`mĩ` + Esc = `mix`), for English
+words that happen to be Vietnamese syllables. Spelling checks follow UniKey's.
 
 ## Updates
 

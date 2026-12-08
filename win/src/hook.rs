@@ -7,7 +7,7 @@ use vnkey_core::{Action, Engine, ToneStyle};
 use vnkey_win::settings::Config;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LCONTROL, VK_LSHIFT, VK_RCONTROL, VK_RETURN, VK_RSHIFT, VK_SHIFT, VK_TAB,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LSHIFT, VK_RCONTROL, VK_RETURN, VK_RSHIFT, VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, PostMessageW, HC_ACTION, KBDLLHOOKSTRUCT, WM_KEYDOWN,
@@ -117,6 +117,9 @@ fn on_key_down(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
         state.engine.backspace();
         return None;
     }
+    if vk == VK_ESCAPE {
+        return restore_keys(state);
+    }
     let Some(key) = char_for(vk) else {
         return end_word(state, vk);
     };
@@ -124,6 +127,20 @@ fn on_key_down(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
         Action::PassThrough => None,
         Action::Replace { backspaces, text } => {
             Some(Edit { backspaces, text, replay: false, clear_selection: state.browser && backspaces > 0 })
+        }
+    }
+}
+
+/// Esc turns the word back into the keys typed ("mĩ" -> "mix") and is swallowed; with nothing
+/// to restore it goes through to the app (close a dialog, cancel an edit).
+fn restore_keys(state: &mut State) -> Option<Edit> {
+    match state.engine.restore_keys() {
+        Action::Replace { backspaces, text } => {
+            Some(Edit { backspaces, text, replay: false, clear_selection: state.browser && backspaces > 0 })
+        }
+        Action::PassThrough => {
+            state.engine.reset();
+            None
         }
     }
 }

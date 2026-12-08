@@ -78,7 +78,7 @@ fn w_picks_valid_target() {
 
 #[test]
 fn double_key_undoes() {
-    // The doubled key stands for one literal letter, also when the result is not Vietnamese.
+    // The doubled key types one letter; a word left without marks is not restored (UniKey).
     assert_eq!(telex("ass"), "as");
     assert_eq!(telex("aaa"), "aa");
     assert_eq!(telex("aww"), "aw");
@@ -264,4 +264,116 @@ fn open_uo_becomes_u_horn_o_at_the_word_end() {
     // With a final or another vowel, "ươ" stays.
     assert_eq!(telex("nguwowif "), "người ");
     assert_eq!(telex("tuowng "), "tương ");
+}
+
+#[test]
+fn tone_must_fit_a_stop_final_at_the_word_end() {
+    // The tilde came before the final: "tẽt" is not Vietnamese.
+    assert_eq!(telex("text "), "text ");
+    assert_eq!(telex("tesst "), "test ");
+    // Acute and dot fit c, ch, p, t.
+    assert_eq!(telex("test "), "tét ");
+    assert_eq!(telex("hojc "), "học ");
+}
+
+#[test]
+fn ing_with_a_tone_is_not_vietnamese() {
+    assert_eq!(telex("things "), "things ");
+    assert_eq!(telex("kings "), "kings ");
+    assert_eq!(telex("tinhs "), "tính ");
+    assert_eq!(telex("kinhs "), "kính ");
+}
+
+#[test]
+fn restore_keys_puts_the_typed_keys_back() {
+    let mut engine = Engine::new(ToneStyle::Old);
+    for key in "mix".chars() {
+        engine.process_key(key);
+    }
+    // Screen shows "mĩ"; Esc brings back "mix".
+    assert_eq!(engine.restore_keys(), Action::Replace { backspaces: 1, text: "ix".to_string() });
+    // Nothing left to restore: Esc goes through.
+    assert_eq!(engine.restore_keys(), Action::PassThrough);
+}
+
+#[test]
+fn restore_keys_does_nothing_for_plain_words() {
+    let mut engine = Engine::new(ToneStyle::Old);
+    for key in "hello".chars() {
+        engine.process_key(key);
+    }
+    assert_eq!(engine.restore_keys(), Action::PassThrough);
+}
+
+// ---- Behaviour matched against UniKey's engine (Simple Telex, spell check, restore on) ----
+
+#[test]
+fn u_horn_then_o_becomes_uo_horn_like_unikey() {
+    // One w after u is enough: "ưo" followed by more letters is "ươ".
+    assert_eq!(telex("nguwoif "), "người ");
+    assert_eq!(telex("dduwocj "), "được ");
+    assert_eq!(telex("tuwong "), "tương ");
+    assert_eq!(telex("suwonf "), "sườn ");
+    // The full form still works.
+    assert_eq!(telex("nguwowif "), "người ");
+    assert_eq!(telex("dduwowcj "), "được ");
+}
+
+#[test]
+fn circumflex_only_when_the_word_stays_vietnamese() {
+    // "oe" + o: "ôe" is not Vietnamese, so the o is a letter ("oeo").
+    assert_eq!(telex("ngoeof "), "ngoèo ");
+    assert_eq!(telex("khoeor "), "khoẻo ");
+    assert_eq!(telex("tooi "), "tôi ");
+}
+
+#[test]
+fn restore_brings_back_every_key_while_the_word_has_a_mark() {
+    // Like UniKey: the undo key stays in the typed keys; a word still carrying a mark is
+    // restored in full, one without marks is left as it is.
+    assert_eq!(telex("necessary "), "necessary ");
+    assert_eq!(telex("reference "), "reference ");
+    assert_eq!(telex("tomorrow "), "tomorrow ");
+    assert_eq!(telex("mapss "), "maps ");
+    assert_eq!(telex("off "), "of ");
+}
+
+#[test]
+fn g_i_with_a_stop_final_is_not_vietnamese_like_unikey() {
+    // "git", "gich", "gip" do not exist, so "gìt" is restored and s stays a letter.
+    assert_eq!(telex("gifts "), "gifts ");
+    assert_eq!(telex("ginf "), "gìn ");
+    // A tone that does not fit the final can still change: UniKey gives "át" too.
+    assert_eq!(telex("arts "), "át ");
+}
+
+#[test]
+fn vowel_and_final_must_pair_like_unikey() {
+    // ê takes nh, not ng; oe takes only n and t.
+    assert_eq!(telex("keeng "), "keeng ");
+    assert_eq!(telex("tenge "), "tenge ");
+    assert_eq!(telex("poems "), "poems ");
+    assert_eq!(telex("beenh "), "bênh ");
+    assert_eq!(telex("khoer "), "khỏe ");
+    // Exceptions UniKey allows: gi + ê + ng, qu + y + n/nh.
+    assert_eq!(telex("gieengs "), "giếng ");
+    assert_eq!(telex("quynh "), "quynh ");
+}
+
+#[test]
+fn k_goes_only_with_e_i_y_like_unikey() {
+    assert_eq!(telex("kaan "), "kaan ");
+    assert_eq!(telex("karma "), "karma ");
+    assert_eq!(telex("kansas "), "kansas ");
+    assert_eq!(telex("kes "), "ké ");
+    assert_eq!(telex("kieenf "), "kiền ");
+    assert_eq!(telex("kyx "), "kỹ ");
+}
+
+#[test]
+fn unikey_quirks_vnkey_keeps_better() {
+    // UniKey turns any d...d into đ ("đoge"); VnKey keeps English intact.
+    assert_eq!(telex("dodge "), "dodge ");
+    assert_eq!(telex("dedicated "), "dedicated ");
+    assert_eq!(telex("zoom "), "zoom ");
 }
