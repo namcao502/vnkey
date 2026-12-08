@@ -8,7 +8,6 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 pub const REPO: &str = "namcao502/vnkey";
@@ -19,6 +18,7 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Keeps curl/tar from flashing a console window from the tray app.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const USER_AGENT: &str = "VnKey-Updater";
 const STAGING_DIR: &str = ".update-staging";
 const OLD_SUFFIX: &str = ".old";
 /// Files earlier versions installed that are no longer shipped (0.1.0 had a settings window).
@@ -34,18 +34,6 @@ pub struct Release {
     pub sums_url: String,
 }
 
-#[derive(Deserialize)]
-struct GitHubAsset {
-    name: String,
-    browser_download_url: String,
-}
-
-#[derive(Deserialize)]
-struct GitHubRelease {
-    tag_name: String,
-    assets: Vec<GitHubAsset>,
-}
-
 /// "v1.2.3" or "1.2.3" -> (1, 2, 3).
 pub fn parse_version(tag: &str) -> Option<Version> {
     let mut parts = tag.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
@@ -53,19 +41,17 @@ pub fn parse_version(tag: &str) -> Option<Version> {
     parts.next().is_none().then_some(version)
 }
 
-/// Reads GitHub's "latest release" JSON; fails if the expected assets are missing.
-pub fn parse_release(json: &str) -> Result<Release, String> {
-    let release: GitHubRelease = serde_json::from_str(json).map_err(|err| format!("invalid release JSON: {err}"))?;
-    let version = parse_version(&release.tag_name).ok_or_else(|| format!("unexpected tag {}", release.tag_name))?;
-    let url_of = |name: &str| {
-        release
-            .assets
-            .iter()
-            .find(|asset| asset.name == name)
-            .map(|asset| asset.browser_download_url.clone())
-            .ok_or_else(|| format!("release {} has no {name}", release.tag_name))
-    };
-    Ok(Release { version, tag: release.tag_name.clone(), zip_url: url_of(ZIP_ASSET)?, sums_url: url_of(SUMS_ASSET)? })
+/// Builds the release from where github.com/<repo>/releases/latest redirects to
+/// (".../releases/tag/v1.2.3"); the assets sit at fixed download URLs under that tag.
+pub fn release_from_redirect(location: &str) -> Result<Release, String> {
+    let tag = location
+        .trim()
+        .rsplit_once("/releases/tag/")
+        .map(|(_, tag)| tag.trim_end_matches('/'))
+        .ok_or_else(|| format!("GitHub did not point to a release (got '{}')", location.trim()))?;
+    let version = parse_version(tag).ok_or_else(|| format!("unexpected tag {tag}"))?;
+    let url_of = |name: &str| format!("https://github.com/{REPO}/releases/download/{tag}/{name}");
+    Ok(Release { version, tag: tag.to_string(), zip_url: url_of(ZIP_ASSET), sums_url: url_of(SUMS_ASSET) })
 }
 
 /// Finds the hash for `file_name` in "<sha256>  <name>" lines (sha256sum format).
@@ -127,14 +113,17 @@ pub fn refresh_shell_icons() {
 }
 
 fn download(url: &str) -> io::Result<Vec<u8>> {
-    let args = ["-fsSL", "--retry", "2", "--max-time", "300", "-A", "VnKey-Updater", url];
+    let args = ["-fsSL", "--retry", "2", "--max-time", "300", "-A", USER_AGENT, url];
     run("curl.exe", args)
 }
 
+/// Asks github.com, not api.github.com: the API allows only 60 anonymous calls an hour per IP,
+/// which a shared office IP runs out of (HTTP 403). The redirect is read, not followed.
 pub fn fetch_latest() -> Result<Release, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let body = download(&url).map_err(|err| format!("cannot reach GitHub: {err}"))?;
-    parse_release(&String::from_utf8_lossy(&body))
+    let url = format!("https://github.com/{REPO}/releases/latest");
+    let args = ["-sS", "--max-time", "60", "-A", USER_AGENT, "-o", "NUL", "-w", "%{redirect_url}", &url];
+    let location = run("curl.exe", args).map_err(|err| format!("cannot reach GitHub: {err}"))?;
+    release_from_redirect(&String::from_utf8_lossy(&location))
 }
 
 /// Downloads the release zip into `work_dir` and checks it against SHA256SUMS.txt.
@@ -259,20 +248,32 @@ mod tests {
     }
 
     #[test]
-    fn release_json_gives_asset_urls() {
-        let json = r#"{ "tag_name": "v0.2.0", "assets": [
-            { "name": "VnKey-windows-x64.zip", "browser_download_url": "https://x/zip" },
-            { "name": "SHA256SUMS.txt", "browser_download_url": "https://x/sums" } ] }"#;
-        let release = parse_release(json).unwrap();
+    fn latest_redirect_gives_tag_and_asset_urls() {
+        let release = release_from_redirect("https://github.com/namcao502/vnkey/releases/tag/v0.2.0
+").unwrap();
         assert_eq!(release.version, (0, 2, 0));
-        assert_eq!(release.zip_url, "https://x/zip");
-        assert_eq!(release.sums_url, "https://x/sums");
+        assert_eq!(release.tag, "v0.2.0");
+        let base = "https://github.com/namcao502/vnkey/releases/download/v0.2.0";
+        assert_eq!(release.zip_url, format!("{base}/VnKey-windows-x64.zip"));
+        assert_eq!(release.sums_url, format!("{base}/SHA256SUMS.txt"));
+    }
+
+    /// Needs the network: cargo test -p vnkey-win --lib -- --ignored live_latest
+    #[test]
+    #[ignore]
+    fn live_latest_release_resolves_and_downloads_sums() {
+        let release = fetch_latest().unwrap();
+        assert!(release.version >= (0, 1, 5), "{release:?}");
+        let sums = download(&release.sums_url).unwrap();
+        assert!(expected_sha256(&String::from_utf8_lossy(&sums), ZIP_ASSET).is_some());
     }
 
     #[test]
-    fn release_without_zip_is_rejected() {
-        let json = r#"{ "tag_name": "v0.2.0", "assets": [] }"#;
-        assert!(parse_release(json).is_err());
+    fn missing_or_odd_redirect_is_rejected() {
+        // No release yet: GitHub answers without a redirect.
+        assert!(release_from_redirect("").is_err());
+        assert!(release_from_redirect("https://github.com/namcao502/vnkey/releases").is_err());
+        assert!(release_from_redirect("https://github.com/namcao502/vnkey/releases/tag/nightly").is_err());
     }
 
     #[test]
