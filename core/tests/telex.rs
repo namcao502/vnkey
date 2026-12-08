@@ -78,10 +78,12 @@ fn w_picks_valid_target() {
 
 #[test]
 fn double_key_undoes() {
-    // The undone word is not Vietnamese, so the keys come back exactly as typed.
-    assert_eq!(telex("ass"), "ass");
-    assert_eq!(telex("aaa"), "aaa");
-    assert_eq!(telex("aww"), "aww");
+    // The doubled key stands for one literal letter, also when the result is not Vietnamese.
+    assert_eq!(telex("ass"), "as");
+    assert_eq!(telex("aaa"), "aa");
+    assert_eq!(telex("aww"), "aw");
+    assert_eq!(telex("mapss"), "maps");
+    assert_eq!(telex("mapss "), "maps ");
     // Still Vietnamese after the undo, or no vowel: the undo stands.
     assert_eq!(telex("booong"), "boong");
     assert_eq!(telex("ddd"), "dd");
@@ -150,9 +152,9 @@ fn invalid_words_restore_the_typed_keys() {
     assert_eq!(telex("analysis"), "analysis");
     assert_eq!(telex("awesome"), "awesome");
     assert_eq!(telex("case"), "case");
-    assert_eq!(telex("coffee"), "coffee");
-    assert_eq!(telex("error"), "error");
-    assert_eq!(telex("mississippi"), "mississippi");
+    // A doubled tone letter is one literal letter ("ff" = "f"); type it three times for two.
+    assert_eq!(telex("cofffee"), "coffee");
+    assert_eq!(telex("errror"), "error");
     assert_eq!(telex("Analysis"), "Analysis");
 }
 

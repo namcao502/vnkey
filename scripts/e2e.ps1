@@ -2,12 +2,14 @@
 # then prints what the TextBox actually received.
 # Usage: powershell -File scripts\e2e.ps1 -Exe target\debug\vnkey-win.exe [-Cases 'a |b '] [-NoLaunch]
 #   -NoLaunch  test the VnKey that is already running instead of starting $Exe
+#   -Autocomplete  the TextBox appends a selected suggestion, like a browser address bar
 # In a case, '#' presses Ctrl+Shift (the toggle hotkey) and '<' presses Backspace.
 param(
     [string]$Exe,
     # Cases separated by '|': powershell -File cannot pass an array.
     [string]$Cases,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [switch]$Autocomplete
 )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -29,7 +31,7 @@ $caseList = if ($Cases) { $Cases -split '\|' } else { @(
     'tieengs vieetj ', 'nguwowif ', 'dduwowngf ', 'hoafn ', 'muaw ', 'class ', 'with a[0] ', 'ww w ',
     'Vieejt Nam ',
     # Words that are not Vietnamese come back as typed.
-    'analysis ', 'awesome ', 'coffee ', 'before ', 'user ', 'thuowr ',
+    'analysis ', 'awesome ', 'cofffee ', 'mapss ', 'before ', 'user ', 'thuowr ',
     # Backspace over the space resumes the previous word.
     'this <f ',
     # Off after one Ctrl+Shift, back on after the second.
@@ -53,6 +55,11 @@ $form = New-Object System.Windows.Forms.Form
 $form.TopMost = $true
 $box = New-Object System.Windows.Forms.TextBox
 $box.Dock = 'Fill'
+if ($Autocomplete) {
+    $box.AutoCompleteMode = 'Append'
+    $box.AutoCompleteSource = 'CustomSource'
+    $box.AutoCompleteCustomSource.AddRange([string[]]@('maps.google.com', 'example.com'))
+}
 $form.Controls.Add($box)
 $results = New-Object System.Collections.Generic.List[string]
 

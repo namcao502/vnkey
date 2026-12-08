@@ -4,6 +4,7 @@
 //! the right-click menu holds the settings. Debug builds keep a console for logs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 mod hook;
 mod icon;
 mod keys;

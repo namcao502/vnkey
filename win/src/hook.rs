@@ -14,6 +14,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
 };
 
+use crate::browser::window_is_browser;
 use crate::keys::{char_for, is_down, send_edit, shortcut_modifier_down, types_separator, Replay, INJECTED_TAG};
 use crate::tray::WM_STATE_CHANGED;
 
@@ -22,6 +23,8 @@ struct State {
     enabled: bool,
     /// Foreground window of the last key; a change means the word on screen is gone.
     foreground: isize,
+    /// The foreground window is a browser: edits clear an address-bar suggestion first.
+    browser: bool,
     /// Ctrl+Shift were pressed together with nothing else; toggles on release.
     toggle_armed: bool,
     /// Tray window told about Ctrl+Shift toggles, so it can redraw the icon.
@@ -41,6 +44,7 @@ pub fn init(config: &Config, notify: HWND) {
         engine: Engine::new(tone_style(config)),
         enabled: config.vietnamese,
         foreground: 0,
+        browser: false,
         toggle_armed: false,
         notify,
     };
@@ -79,6 +83,9 @@ struct Edit {
     backspaces: usize,
     text: String,
     replay: bool,
+    /// Type and delete a placeholder first, so a selected address-bar suggestion is not what the
+    /// first Backspace removes ("maps" would become "maáp").
+    clear_selection: bool,
 }
 
 /// Returns the edit to send for a key-down, or `None` to let the key through untouched.
@@ -100,6 +107,7 @@ fn on_key_down(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
     if foreground != state.foreground {
         state.engine.reset();
         state.foreground = foreground;
+        state.browser = window_is_browser(foreground as HWND);
     }
     if shortcut_modifier_down() {
         state.engine.reset();
@@ -114,7 +122,9 @@ fn on_key_down(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
     };
     match state.engine.process_key(key) {
         Action::PassThrough => None,
-        Action::Replace { backspaces, text } => Some(Edit { backspaces, text, replay: false }),
+        Action::Replace { backspaces, text } => {
+            Some(Edit { backspaces, text, replay: false, clear_selection: state.browser && backspaces > 0 })
+        }
     }
 }
 
@@ -132,7 +142,9 @@ fn end_word(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
     }
     match action {
         Action::PassThrough => None,
-        Action::Replace { backspaces, text } => Some(Edit { backspaces, text, replay: true }),
+        Action::Replace { backspaces, text } => {
+            Some(Edit { backspaces, text, replay: true, clear_selection: state.browser && backspaces > 0 })
+        }
     }
 }
 
@@ -166,7 +178,7 @@ pub unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: L
             .flatten();
             if let Some(edit) = edit {
                 let replay = edit.replay.then_some(Replay { vk, scan: info.scanCode as u16, flags: info.flags });
-                send_edit(edit.backspaces, &edit.text, replay);
+                send_edit(edit.backspaces, &edit.text, replay, edit.clear_selection);
                 return 1;
             }
         }

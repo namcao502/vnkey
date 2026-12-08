@@ -48,9 +48,15 @@ impl Engine {
     }
 
     /// Reverts a mark and types the key itself; the rest of the word stays literal.
+    /// The doubled key stands for one letter ("mapss" = "maps"), so the key that set the mark is
+    /// dropped from the typed keys too: a later restore must not bring it back.
     fn undo_with(&mut self, key: char) -> bool {
         self.letters.push(Letter::plain(key));
         self.literal = true;
+        let typed_before = self.keys.len().saturating_sub(1);
+        if let Some(i) = self.keys[..typed_before].iter().rposition(|k| k.eq_ignore_ascii_case(&key)) {
+            self.keys.remove(i);
+        }
         true
     }
 

@@ -69,10 +69,21 @@ pub struct Replay {
     pub flags: u32,
 }
 
+/// Typed and deleted before an edit in browsers: it replaces a selected inline suggestion, and
+/// with no selection it simply comes and goes. Narrow no-break space, invisible if ever left over.
+const PLACEHOLDER: u16 = 0x202F;
+
 /// Deletes `backspaces` characters, types `text`, then presses `replay`, as one batch of synthetic
 /// input so nothing the user types can land in between. The user's own key-up releases `replay`.
-pub fn send_edit(backspaces: usize, text: &str, replay: Option<Replay>) {
-    let mut inputs = Vec::with_capacity(2 * (backspaces + text.len()));
+/// `clear_selection` first types and deletes a placeholder, which removes a selected suggestion.
+pub fn send_edit(backspaces: usize, text: &str, replay: Option<Replay>, clear_selection: bool) {
+    let mut inputs = Vec::with_capacity(2 * (backspaces + text.len() + 2));
+    let mut backspaces = backspaces;
+    if clear_selection {
+        inputs.push(key_event(0, PLACEHOLDER, KEYEVENTF_UNICODE));
+        inputs.push(key_event(0, PLACEHOLDER, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        backspaces += 1;
+    }
     for _ in 0..backspaces {
         inputs.push(key_event(VK_BACK, 0, 0));
         inputs.push(key_event(VK_BACK, 0, KEYEVENTF_KEYUP));
