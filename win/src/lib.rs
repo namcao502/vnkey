@@ -2,4 +2,5 @@
 
 pub mod reg;
 pub mod settings;
+pub mod toggle;
 pub mod update;

@@ -5,6 +5,7 @@ use std::ptr::null_mut;
 
 use vnkey_core::{Action, Engine, ToneStyle};
 use vnkey_win::settings::Config;
+use vnkey_win::toggle::ToggleHotkey;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LSHIFT, VK_RCONTROL, VK_RETURN, VK_RSHIFT, VK_SHIFT, VK_TAB,
@@ -25,8 +26,8 @@ struct State {
     foreground: isize,
     /// The foreground window is a browser: edits clear an address-bar suggestion first.
     browser: bool,
-    /// Ctrl+Shift were pressed together with nothing else; toggles on release.
-    toggle_armed: bool,
+    /// Ctrl+Shift pressed alone toggles Vietnamese on release.
+    hotkey: ToggleHotkey,
     /// Tray window told about Ctrl+Shift toggles, so it can redraw the icon.
     notify: HWND,
 }
@@ -45,7 +46,7 @@ pub fn init(config: &Config, notify: HWND) {
         enabled: config.vietnamese,
         foreground: 0,
         browser: false,
-        toggle_armed: false,
+        hotkey: ToggleHotkey::default(),
         notify,
     };
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
@@ -78,6 +79,21 @@ fn is_ctrl_or_shift(vk: VIRTUAL_KEY) -> bool {
     matches!(vk, VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_SHIFT | VK_LSHIFT | VK_RSHIFT)
 }
 
+fn ctrl_or_shift_held() -> bool {
+    is_down(VK_CONTROL) || is_down(VK_SHIFT)
+}
+
+/// Whether a Ctrl or Shift key other than `released` is still held.
+fn other_ctrl_or_shift_held(released: VIRTUAL_KEY) -> bool {
+    // Injected generic Ctrl / Shift (keybd_event 0x11 / 0x10) lands on the left key.
+    let released = match released {
+        VK_CONTROL => VK_LCONTROL,
+        VK_SHIFT => VK_LSHIFT,
+        other => other,
+    };
+    [VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT].into_iter().any(|vk| vk != released && is_down(vk))
+}
+
 /// An edit to send instead of the key; `replay` re-sends the key itself after the edit.
 struct Edit {
     backspaces: usize,
@@ -94,10 +110,10 @@ fn on_key_down(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
         // The hook runs before the key state updates, so check the other modifier only.
         let ctrl = matches!(vk, VK_CONTROL | VK_LCONTROL | VK_RCONTROL) || is_down(VK_CONTROL);
         let shift = matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT) || is_down(VK_SHIFT);
-        state.toggle_armed = ctrl && shift;
+        state.hotkey.modifier_down(ctrl, shift);
         return None;
     }
-    state.toggle_armed = false;
+    state.hotkey.other_input(ctrl_or_shift_held());
     if !state.enabled {
         return None;
     }
@@ -166,8 +182,11 @@ fn end_word(state: &mut State, vk: VIRTUAL_KEY) -> Option<Edit> {
 }
 
 fn on_key_up(state: &mut State, vk: VIRTUAL_KEY) {
-    if state.toggle_armed && is_ctrl_or_shift(vk) {
-        state.toggle_armed = false;
+    if !is_ctrl_or_shift(vk) {
+        return;
+    }
+    // The hook runs before the key state updates, so the released key still reads as down.
+    if state.hotkey.modifier_up(other_ctrl_or_shift_held(vk)) {
         state.enabled = !state.enabled;
         state.engine.reset();
         // SAFETY: posting to our own window; the tray reads the new state when it handles it.
@@ -208,7 +227,11 @@ pub unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPAR
     let message = wparam as u32;
     let is_click = matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN);
     if code == HC_ACTION as i32 && is_click {
-        with_state(|state| state.engine.reset());
+        with_state(|state| {
+            state.engine.reset();
+            // Ctrl+Shift+click (extend a selection) is a shortcut, not the toggle.
+            state.hotkey.other_input(ctrl_or_shift_held());
+        });
     }
     // SAFETY: forwarding the unchanged hook arguments.
     unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
